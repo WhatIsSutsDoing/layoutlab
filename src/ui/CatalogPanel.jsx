@@ -18,7 +18,7 @@ export default function CatalogPanel({ open, onClose }) {
   };
 
   return (
-    <aside className={`catalog ${open ? 'open' : ''}`} aria-label="Furniture catalog">
+    <aside id="furniture-catalog" className={`catalog ${open ? 'open' : ''}`} aria-label="Furniture catalog">
       <div className="cat-head">
         <div>
           <div className="panel-title">Furniture</div>

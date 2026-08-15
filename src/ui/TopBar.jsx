@@ -19,7 +19,7 @@ const SunIcon = () => (
   </svg>
 );
 
-export default function TopBar({ onToggleSheet }) {
+export default function TopBar({ sheetOpen, onToggleSheet }) {
   const viewMode = useDesign(s => s.viewMode);
   const setView = useDesign(s => s.setView);
   const canUndo = useDesign(s => s.past.length > 0);
@@ -140,7 +140,15 @@ export default function TopBar({ onToggleSheet }) {
         </span>
       </div>
 
-      <button className="btn sheetbtn" onClick={onToggleSheet}>Furniture ▤</button>
+      <button
+        className="btn sheetbtn"
+        onClick={onToggleSheet}
+        title="Open the furniture catalog"
+        aria-expanded={sheetOpen}
+        aria-controls="furniture-catalog"
+      >
+        Furniture ▤
+      </button>
       {toast && <div className="toast" role="status">{toast}</div>}
     </header>
   );

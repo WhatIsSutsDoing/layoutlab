@@ -93,9 +93,15 @@ export default function App() {
 
   return (
     <div className="app">
-      <TopBar onToggleSheet={() => setSheet(v => !v)} />
+      <TopBar
+        sheetOpen={sheet}
+        onToggleSheet={() => setSheet(v => !v)}
+      />
       <div className="stage">
-        <Toolbar />
+        <Toolbar
+          sheetOpen={sheet}
+          onToggleSheet={() => setSheet(v => !v)}
+        />
         <main className="viewport">
           {viewMode === '2d' ? <BlueprintCanvas /> : <ThreeViewer />}
         </main>
