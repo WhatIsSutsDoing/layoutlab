@@ -1,7 +1,19 @@
-import { clamp } from './geometry.js';
+import { clamp, dist } from './geometry.js';
 
 export const snapGrid = (v, step = 0.5) => Math.round(v / step) * step;
 export const snapAngle = (deg, step = 45) => ((Math.round(deg / step) * step) % 360 + 360) % 360;
+
+/** Snap a point to nearby wall endpoints within tolerance (default 0.5 ft). */
+export function snapToWallNode(pt, walls, tolerance = 0.5) {
+  let best = null;
+  for (const wall of walls) {
+    const da = dist(pt, wall.a);
+    const db = dist(pt, wall.b);
+    if (da < tolerance && (!best || da < best.dist)) best = { pt: wall.a, dist: da };
+    if (db < tolerance && (!best || db < best.dist)) best = { pt: wall.b, dist: db };
+  }
+  return best ? best.pt : pt;
+}
 
 /** Pull an item's back edge flush against the nearest wall face within 0.6 ft. */
 export function wallFlushSnap(pos, rotDeg, w, d, walls) {

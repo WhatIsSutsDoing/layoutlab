@@ -13,6 +13,19 @@ export const fmtFt = v => {
 };
 export const fmtMoney = n => '$' + Math.round(n).toLocaleString('en-US');
 
+/** Wall angle in degrees (0–360), measured from point A to B */
+export const wallAngleDeg = w => {
+  const dx = w.b[0] - w.a[0], dy = w.b[1] - w.a[1];
+  let deg = Math.atan2(dy, dx) * 180 / Math.PI;
+  return (deg % 360 + 360) % 360;
+};
+
+/** Update wall endpoint B from point A, given length and angle in degrees */
+export const wallFromAngle = (a, lenFt, degAngle) => {
+  const rad = degAngle * Math.PI / 180;
+  return [a[0] + lenFt * Math.cos(rad), a[1] + lenFt * Math.sin(rad)];
+};
+
 /** Intersection params (t,u) of segments p1→p2 and p3→p4, or null if parallel. */
 function segT(p1, p2, p3, p4) {
   const rx = p2[0] - p1[0], ry = p2[1] - p1[1], sx = p4[0] - p3[0], sy = p4[1] - p3[1];
@@ -153,3 +166,41 @@ export const openingCenter = (w, op) => {
   const t = op.offset + op.width / 2;
   return [w.a[0] + dx * t, w.a[1] + dz * t];
 };
+
+/** Check if opening dimensions are within acceptable ranges. Returns warnings array. */
+export function validateOpeningDimensions(op) {
+  const warnings = [];
+  if (op.type === 'door') {
+    if (op.width < 2.5) warnings.push('Door width too narrow (min 2.5′)');
+    if (op.width > 4) warnings.push('Door width too wide (max 4′)');
+    if (op.height < 6) warnings.push('Door height too low (min 6′)');
+    if (op.height > 7.5) warnings.push('Door height too tall (max 7.5′)');
+  } else if (op.type === 'window') {
+    if (op.width < 2) warnings.push('Window width too narrow (min 2′)');
+    if (op.width > 6) warnings.push('Window width too wide (max 6′)');
+    if (op.height < 2) warnings.push('Window height too low (min 2′)');
+    if (op.height > 5) warnings.push('Window height too tall (max 5′)');
+    if ((op.sill ?? 0) < 0.5) warnings.push('Sill height too low (min 0.5′)');
+    if ((op.sill ?? 0) + op.height > 8) warnings.push('Window extends too high');
+  }
+  return warnings;
+}
+
+/** Check if opening fits within wall and doesn't overlap with others. Returns error message or null. */
+export function validateOpeningPlacement(op, wall, otherOpenings = []) {
+  const len = wallLen(wall);
+  // Check bounds
+  if (op.offset < 0.2) return 'Too close to wall start';
+  if (op.offset + op.width > len - 0.2) return 'Too close to wall end';
+  if (op.offset + op.width > len) return 'Opening extends beyond wall';
+  
+  // Check overlaps with other openings (0.2 ft = 2.4 in clearance)
+  for (const other of otherOpenings) {
+    if (other.id === op.id) continue;
+    const gap = 0.2;
+    if (op.offset < other.offset + other.width + gap && op.offset + op.width + gap > other.offset) {
+      return 'Overlaps with another opening';
+    }
+  }
+  return null;
+}

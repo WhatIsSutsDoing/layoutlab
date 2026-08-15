@@ -24,19 +24,42 @@ export default function App() {
       const k = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); return e.shiftKey ? s.redo() : s.undo(); }
       if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); return s.redo(); }
-      if (k === 'escape') { s.setTool('select'); s.select(null); setHelpOpen(false); return; }
+      if ((e.ctrlKey || e.metaKey) && k === 'd') {
+        e.preventDefault();
+        if (s.selectedIds.length > 0) {
+          s.duplicateFurniture(s.selectedIds, 2, 2);
+        }
+        return;
+      }
+      if (k === 'escape') { s.setTool('select'); s.clearSelection(); s.select(null); setHelpOpen(false); return; }
       if (k === 'h') return s.hideTips();
       if (k === 'r') {
         if (s.tool === 'place') return s.rotatePlacing();
-        if (s.selected?.kind === 'furniture') {
+        if (s.selectedIds.length > 0) {
+          s.commit();
+          // Rotate all selected items
+          for (const id of s.selectedIds) {
+            const f = s.furniture.find(x => x.id === id);
+            if (f) s.updateFurniture(id, { rotDeg: (f.rotDeg + 45) % 360 });
+          }
+        } else if (s.selected?.kind === 'furniture') {
           const f = s.furniture.find(x => x.id === s.selected.id);
           if (f) { s.commit(); s.updateFurniture(f.id, { rotDeg: (f.rotDeg + 45) % 360 }); }
         }
         return;
       }
       if (k === 'delete' || k === 'backspace') {
-        if (s.selected?.kind === 'furniture') { s.commit(); s.deleteFurniture(s.selected.id); s.select(null); }
-        else if (s.selected?.kind === 'wall') { s.commit(); s.deleteWall(s.selected.id); s.select(null); }
+        if (s.selectedIds.length > 0) {
+          s.commit();
+          s.deleteMultipleFurniture(s.selectedIds);
+          s.clearSelection();
+        } else if (s.selected?.kind === 'furniture') { 
+          s.commit(); s.deleteFurniture(s.selected.id); s.select(null); 
+        } else if (s.selected?.kind === 'wall') { 
+          s.commit(); s.deleteWall(s.selected.id); s.select(null); 
+        } else if (s.selected?.kind === 'opening') { 
+          s.commit(); s.deleteOpening(s.selected.wallId, s.selected.id); s.select(null); 
+        }
         return;
       }
       if (k === '1') return s.setView('2d');

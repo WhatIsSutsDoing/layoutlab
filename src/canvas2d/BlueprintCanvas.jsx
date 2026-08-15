@@ -1,11 +1,11 @@
 import { useEffect, useRef } from 'react';
 import { useDesign, viewerApi } from '../store/designStore.js';
-import { snapGrid, wallFlushSnap } from '../kernel/snap.js';
-import { placementValid, obbCorners, dimsOf } from '../kernel/collision.js';
+import { snapGrid, wallFlushSnap, snapToWallNode } from '../kernel/snap.js';
+import { placementValid, obbCorners, dimsOf, multiPlacementValid } from '../kernel/collision.js';
 import { wallBoxes } from '../kernel/walls.js';
 import {
   dist, r8, clamp, pointInPoly, distPointSeg, alongWall, openingCenter,
-  wallLen, fmtFt, TAU,
+  wallLen, fmtFt, TAU, wallAngleDeg, wallFromAngle,
 } from '../kernel/geometry.js';
 import { itemById } from '../data/catalog.js';
 import { floorById, paintById } from '../data/materials.js';
@@ -57,8 +57,9 @@ export default function BlueprintCanvas() {
   const R = useRef({
     pointers: new Map(), pinch: null, pan: null,
     draft: null, chainStart: null, chainEnd: null, chained: false,
-    drag: null, slide: null, ghost: [30, 30],
+    drag: null, slide: null, endpointDrag: null, ghost: [30, 30],
     maybePan: false, downPt: null, space: false,
+    selectRect: null, dragStartPt: null,
   }).current;
 
   // hold Space to pan from any tool
@@ -135,6 +136,15 @@ export default function BlueprintCanvas() {
       if (dist(pt, openingCenter(w, op)) < 1) return { w, op };
     return null;
   };
+  const hitWallEndpoint = (pt, s, tol = 0.6) => {
+    for (const w of s.walls) {
+      const da = dist(pt, w.a);
+      const db = dist(pt, w.b);
+      if (da < tol) return { w, isEnd: false }; // isEnd=false means point A
+      if (db < tol) return { w, isEnd: true };  // isEnd=true means point B
+    }
+    return null;
+  };
   /** Angle-locked drag aim: 45° detents within ~7°, free angle otherwise. */
   const aimDrag = (a, pt) => {
     let ang = Math.atan2(pt[1] - a[1], pt[0] - a[0]);
@@ -165,18 +175,58 @@ export default function BlueprintCanvas() {
     if (s.tool === 'select') {
       const f = hitFurniture(pt, s);
       if (f) {
-        s.select({ kind: 'furniture', id: f.id });
+        if (e.shiftKey) {
+          s.toggleSelectId(f.id);
+        } else if (e.ctrlKey || e.metaKey) {
+          s.toggleSelectId(f.id);
+        } else {
+          s.selectSingle(f.id);
+        }
         s.commit();
-        R.drag = { id: f.id, off: [pt[0] - f.pos[0], pt[1] - f.pos[1]], start: f.pos, valid: true };
+        // Start drag - handle multiple selected items
+        const selectedIds = s.selectedIds.length ? s.selectedIds : [f.id];
+        R.drag = {
+          ids: selectedIds,
+          off: [pt[0] - f.pos[0], pt[1] - f.pos[1]],
+          start: selectedIds.map(id => {
+            const furn = s.furniture.find(x => x.id === id);
+            return furn ? [...furn.pos] : null;
+          }),
+          valid: true,
+        };
+        return;
+      }
+      const opening = hitOpening(pt, s);
+      if (opening) {
+        s.select({ kind: 'opening', wallId: opening.w.id, id: opening.op.id });
+        s.clearSelection();
+        return;
+      }
+      const ep = hitWallEndpoint(pt, s, 0.8);
+      if (ep) {
+        s.select({ kind: 'wall', id: ep.w.id });
+        s.clearSelection();
+        s.commit();
+        R.endpointDrag = { wallId: ep.w.id, isEnd: ep.isEnd, start: ep.isEnd ? [...ep.w.b] : [...ep.w.a] };
         return;
       }
       const w = hitWall(pt, s);
-      if (w) return s.select({ kind: 'wall', id: w.id });
+      if (w) {
+        s.select({ kind: 'wall', id: w.id });
+        s.clearSelection();
+        return;
+      }
       const room = s.rooms.find(r => pointInPoly(pt, r.poly));
-      if (room) return s.select({ kind: 'room', id: room.id });
-      // empty space: dragging pans the plan, a plain click deselects
-      R.maybePan = true;
+      if (room) {
+        s.select({ kind: 'room', id: room.id });
+        s.clearSelection();
+        return;
+      }
+      // empty space: start selection rect or drag to pan
+      R.dragStartPt = [e.clientX, e.clientY];
       R.downPt = [e.clientX, e.clientY];
+      R.selectRect = null;
+      R.maybePan = true;
       return;
     }
 
@@ -261,9 +311,20 @@ export default function BlueprintCanvas() {
     if (R.maybePan) {
       if (Math.hypot(e.clientX - R.downPt[0], e.clientY - R.downPt[1]) > 4) {
         R.maybePan = false;
-        R.pan = { x: R.downPt[0], y: R.downPt[1], tx: view.tx, ty: view.ty };
-        cvRef.current.style.cursor = 'grabbing';
+        // Check if we should start a selection rectangle or pan
+        const s = useDesign.getState();
+        if (s.selectedIds.length === 0) {
+          R.pan = { x: R.downPt[0], y: R.downPt[1], tx: view.tx, ty: view.ty };
+          cvRef.current.style.cursor = 'grabbing';
+        } else {
+          // Start selection rectangle
+          R.selectRect = { start: R.dragStartPt, current: [e.clientX, e.clientY] };
+        }
       } else return;
+    }
+    if (R.selectRect) {
+      R.selectRect.current = [e.clientX, e.clientY];
+      return;
     }
     if (R.pan) {
       view.tx = R.pan.tx + e.clientX - R.pan.x;
@@ -275,14 +336,46 @@ export default function BlueprintCanvas() {
     const pt = toWorld(e);
 
     if (R.drag) {
-      const f = s.furniture.find(x => x.id === R.drag.id);
-      if (!f) { R.drag = null; return; }
-      let p = [snapGrid(pt[0] - R.drag.off[0]), snapGrid(pt[1] - R.drag.off[1])];
-      const dd = dimsOf(f);
-      p = wallFlushSnap(p, f.rotDeg, dd.w, dd.d, s.walls);
-      const it = itemById(f.itemId);
-      R.drag.valid = placeOk(!!it?.rug, dd.w, dd.d, p, f.rotDeg, s.walls, s.furniture, f.id);
-      s.updateFurniture(f.id, { pos: p });
+      // Handle multi-item drag
+      if (!R.drag.ids || R.drag.ids.length === 0) return;
+      
+      const draggedFurniture = [];
+      let valid = true;
+      
+      for (let i = 0; i < R.drag.ids.length; i++) {
+        const id = R.drag.ids[i];
+        const f = s.furniture.find(x => x.id === id);
+        if (!f) continue;
+        
+        let p = [snapGrid(pt[0] - R.drag.off[0]), snapGrid(pt[1] - R.drag.off[1])];
+        const dd = dimsOf(f);
+        p = wallFlushSnap(p, f.rotDeg, dd.w, dd.d, s.walls);
+        
+        draggedFurniture.push({ ...f, pos: p });
+      }
+      
+      if (draggedFurniture.length > 0) {
+        // Validate placement of all dragged items
+        const it = itemById(draggedFurniture[0].itemId);
+        valid = multiPlacementValid(draggedFurniture, s.walls, s.furniture, R.drag.ids);
+        R.drag.valid = valid;
+        
+        // Update positions
+        draggedFurniture.forEach(f => {
+          s.updateFurniture(f.id, { pos: f.pos });
+        });
+      }
+      return;
+    }
+
+    if (R.endpointDrag) {
+      const w = s.walls.find(x => x.id === R.endpointDrag.wallId);
+      if (!w) { R.endpointDrag = null; return; }
+      let newPt = [snapGrid(pt[0]), snapGrid(pt[1])];
+      // Snap to nearby wall nodes (endpoints of other walls)
+      newPt = snapToWallNode(newPt, s.walls, 0.75);
+      const endpoint = R.endpointDrag.isEnd ? 'b' : 'a';
+      s.updateWall(w.id, { [endpoint]: newPt });
       return;
     }
 
@@ -303,7 +396,15 @@ export default function BlueprintCanvas() {
     R.pointers.delete(e.pointerId);
     if (R.pinch && R.pointers.size < 2) R.pinch = null;
     if (R.pan) { R.pan = null; cvRef.current.style.cursor = ''; return; }
+    
     const s = useDesign.getState();
+    
+    // Handle selection rectangle
+    if (R.selectRect && R.selectRect.current) {
+      R.selectRect = null;
+      return;
+    }
+    
     if (R.draft && s.tool === 'wall') {
       const { a, b } = R.draft;
       if (dist(a, b) >= 1) { s.addWall(a, b); R.chainEnd = b; }
@@ -311,12 +412,24 @@ export default function BlueprintCanvas() {
       return;
     }
     if (R.drag) {
-      if (!R.drag.valid) s.updateFurniture(R.drag.id, { pos: R.drag.start });
+      // Rollback if invalid multi-item placement
+      if (!R.drag.valid && R.drag.start) {
+        for (let i = 0; i < R.drag.ids.length; i++) {
+          const id = R.drag.ids[i];
+          if (R.drag.start[i]) {
+            s.updateFurniture(id, { pos: R.drag.start[i] });
+          }
+        }
+      }
       R.drag = null;
       return;
     }
+    if (R.endpointDrag) {
+      R.endpointDrag = null;
+      return;
+    }
     R.slide = null;
-    if (R.maybePan) { R.maybePan = false; s.select(null); }
+    if (R.maybePan) { R.maybePan = false; s.clearSelection(); }
   };
 
   return (
@@ -402,27 +515,54 @@ function draw(ctx, cv, R) {
     }
     ctx.shadowBlur = 0;
 
+    // Endpoint handles (shown when wall is selected)
+    if (sel) {
+      ctx.fillStyle = ACCENT;
+      ctx.fillRect(X(wall.a[0]) - 4, Y(wall.a[1]) - 4, 8, 8);
+      ctx.fillRect(X(wall.b[0]) - 4, Y(wall.b[1]) - 4, 8, 8);
+      ctx.fillStyle = '#FBF9F5';
+      ctx.fillRect(X(wall.a[0]) - 2, Y(wall.a[1]) - 2, 4, 4);
+      ctx.fillRect(X(wall.b[0]) - 2, Y(wall.b[1]) - 2, 4, 4);
+    }
+
     // opening glyphs
     for (const op of wall.openings || []) {
+      const sel = s.selected?.kind === 'opening' && s.selected.wallId === wall.id && s.selected.id === op.id;
       const len = wallLen(wall);
       const dx = (wall.b[0] - wall.a[0]) / len, dz = (wall.b[1] - wall.a[1]) / len;
       const px = -dz, pz = dx;
       const hx = wall.a[0] + dx * op.offset, hz = wall.a[1] + dz * op.offset;
       if (op.type === 'door') {
         const ex = hx + px * op.width, ez = hz + pz * op.width;
-        ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5;
+        ctx.strokeStyle = sel ? ACCENT_DEEP : ACCENT;
+        ctx.lineWidth = sel ? 2.5 : 1.5;
         ctx.beginPath(); ctx.moveTo(X(hx), Y(hz)); ctx.lineTo(X(ex), Y(ez)); ctx.stroke();
+        // Draw door swing arc (indicates swing direction)
+        const swing = op.swing || 'right';
+        const sweepStart = swing === 'right' ? Math.atan2(pz, px) : Math.atan2(dz, dx);
+        const sweepEnd = swing === 'right' ? Math.atan2(dz, dx) : Math.atan2(pz, px);
         ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = sel ? ACCENT_DEEP : ACCENT;
+        ctx.lineWidth = sel ? 2 : 1.5;
         ctx.beginPath();
-        ctx.arc(X(hx), Y(hz), op.width * S, Math.atan2(pz, px), Math.atan2(dz, dx));
+        ctx.arc(X(hx), Y(hz), op.width * S, sweepStart, sweepEnd, swing === 'left');
         ctx.stroke(); ctx.setLineDash([]);
+        if (sel) {
+          ctx.fillStyle = ACCENT_DEEP; ctx.font = '500 9px "DM Mono", monospace'; ctx.textAlign = 'center';
+          ctx.fillText(`${op.width.toFixed(1)}′ door`, X(hx + dx * op.width / 2), Y(hz + dz * op.width / 2) - 8);
+        }
       } else {
-        ctx.strokeStyle = WINDOW; ctx.lineWidth = 1.5;
+        ctx.strokeStyle = sel ? '#4A7BA7' : WINDOW;
+        ctx.lineWidth = sel ? 2 : 1.5;
         for (const o of [-0.16, 0, 0.16]) {
           ctx.beginPath();
           ctx.moveTo(X(hx + px * o), Y(hz + pz * o));
           ctx.lineTo(X(hx + dx * op.width + px * o), Y(hz + dz * op.width + pz * o));
           ctx.stroke();
+        }
+        if (sel) {
+          ctx.fillStyle = '#4A7BA7'; ctx.font = '500 9px "DM Mono", monospace'; ctx.textAlign = 'center';
+          ctx.fillText(`${op.width.toFixed(1)}′ window · sill ${(op.sill ?? 3).toFixed(1)}′`, X(hx + dx * op.width / 2), Y(hz + dz * op.width / 2) - 8);
         }
       }
     }
@@ -433,7 +573,8 @@ function draw(ctx, cv, R) {
     const item = itemById(f.itemId);
     if (!item) continue;
     const sel = s.selected?.kind === 'furniture' && s.selected.id === f.id;
-    const dragging = R.drag?.id === f.id;
+    const multiSel = s.selectedIds.includes(f.id);
+    const dragging = R.drag?.ids?.includes(f.id);
     ctx.save();
     ctx.translate(X(f.pos[0]), Y(f.pos[1]));
     ctx.rotate(-f.rotDeg * Math.PI / 180);
@@ -446,13 +587,13 @@ function draw(ctx, cv, R) {
       ctx.strokeRect((p.dx - p.w / 2) * S, (p.dz - p.d / 2) * S, p.w * S, p.d * S);
     }
     ctx.globalAlpha = 1;
-    if (sel) {
+    if (sel || multiSel) {
       ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
       ctx.strokeRect(-f.w / 2 * S - 4, -f.d / 2 * S - 4, f.w * S + 8, f.d * S + 8);
       ctx.setLineDash([]);
     }
     ctx.restore();
-    if (sel) {
+    if (sel || multiSel) {
       const dd = dimsOf(f);
       ctx.fillStyle = ACCENT_DEEP; ctx.font = '700 10px "Karla", sans-serif'; ctx.textAlign = 'center';
       ctx.fillText(item.name.toUpperCase(), X(f.pos[0]), Y(f.pos[1]) - dd.d / 2 * S - 12);
@@ -497,5 +638,18 @@ function draw(ctx, cv, R) {
       ctx.fillStyle = valid ? OK_DEEP : BAD_DEEP; ctx.font = '500 10px "DM Mono", monospace';
       ctx.fillText(`${fmtFt(item.w)} × ${fmtFt(item.d)}`, X(R.ghost[0]), Y(R.ghost[1]) + 4);
     }
+  }
+
+  // selection rectangle
+  if (R.selectRect && R.selectRect.start && R.selectRect.current) {
+    const x1 = Math.min(R.selectRect.start[0], R.selectRect.current[0]);
+    const y1 = Math.min(R.selectRect.start[1], R.selectRect.current[1]);
+    const x2 = Math.max(R.selectRect.start[0], R.selectRect.current[0]);
+    const y2 = Math.max(R.selectRect.start[1], R.selectRect.current[1]);
+    ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5; ctx.setLineDash([5, 3]);
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    ctx.setLineDash([]);
+    ctx.fillStyle = ACCENT + '11';
+    ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
   }
 }

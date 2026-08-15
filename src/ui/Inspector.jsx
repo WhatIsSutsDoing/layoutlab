@@ -2,7 +2,7 @@ import { useDesign } from '../store/designStore.js';
 import { itemById } from '../data/catalog.js';
 import { FLOORS, PAINTS, FABRICS } from '../data/materials.js';
 import { dimsOf } from '../kernel/collision.js';
-import { fmtFt, fmtMoney, wallLen } from '../kernel/geometry.js';
+import { fmtFt, fmtMoney, wallLen, wallAngleDeg, wallFromAngle, r8, validateOpeningDimensions, validateOpeningPlacement } from '../kernel/geometry.js';
 
 const HINTS = {
   select: 'Tap anything to edit it. Drag furniture to move it around — it turns green when it fits. Drag empty space to pan the plan.',
@@ -21,14 +21,40 @@ export default function Inspector() {
   const f = sel?.kind === 'furniture' ? s.furniture.find(x => x.id === sel.id) : null;
   const wall = sel?.kind === 'wall' ? s.walls.find(x => x.id === sel.id) : null;
   const room = sel?.kind === 'room' ? s.rooms.find(x => x.id === sel.id) : null;
+  const opening = sel?.kind === 'opening' ? s.walls.find(w => w.id === sel.wallId)?.openings.find(o => o.id === sel.id) : null;
+  const openingWall = sel?.kind === 'opening' ? s.walls.find(w => w.id === sel.wallId) : null;
   const item = f ? itemById(f.itemId) : null;
   const dd = f ? dimsOf(f) : null;
+  
+  // Multi-select info
+  const multiSelected = s.selectedIds.length > 1;
+  const selectedFurniture = s.selectedIds.map(id => s.furniture.find(x => x.id === id)).filter(Boolean);
+  
+  // Validation for opening
+  const openingError = opening && openingWall ? validateOpeningPlacement(opening, openingWall, openingWall.openings || []) : null;
+  const openingWarnings = opening ? validateOpeningDimensions(opening) : [];
 
   return (
     <div className="inspector">
       <button className="card-close" onClick={() => s.hideTips()} title="Hide this box (H)" aria-label="Hide this box">✕</button>
 
-      {item && (
+      {multiSelected && (
+        <>
+          <div className="panel-title">{selectedFurniture.length} items selected</div>
+          <div className="multi-select-info">
+            <p>Move furniture together. Press R to rotate, Delete to remove.</p>
+          </div>
+          <div className="row">
+            <button className="btn" onClick={() => { s.commit(); s.duplicateFurniture(s.selectedIds, 2, 2); }}>📋 Duplicate</button>
+            <button className="btn" onClick={() => { s.commit(); s.groupFurniture(s.selectedIds); }}>🔗 Group</button>
+          </div>
+          <div className="row">
+            <button className="btn danger" onClick={() => { s.commit(); s.deleteMultipleFurniture(s.selectedIds); s.clearSelection(); }}>Remove all</button>
+          </div>
+        </>
+      )}
+
+      {item && !multiSelected && (
         <>
           <div className="panel-title">{item.name}</div>
           <div className="dims">
@@ -79,6 +105,9 @@ export default function Inspector() {
 
           <div className="row">
             <button className="btn" onClick={() => { s.commit(); s.updateFurniture(f.id, { rotDeg: (f.rotDeg + 45) % 360 }); }}>↻ Rotate</button>
+            <button className="btn" onClick={() => { s.commit(); s.duplicateFurniture([f.id], 2, 2); }}>📋 Duplicate</button>
+          </div>
+          <div className="row">
             <button className="btn danger" onClick={() => { s.commit(); s.deleteFurniture(f.id); s.select(null); }}>Remove</button>
           </div>
         </>
@@ -87,6 +116,33 @@ export default function Inspector() {
       {wall && (
         <>
           <div className="panel-title">Wall · {fmtFt(wallLen(wall))} long</div>
+          
+          <div className="swatch-label">Dimensions</div>
+          <div className="sizectl">
+            <label>
+              <span>Length</span>
+              <input type="number" min="0.5" step="0.25" value={r8(wallLen(wall))}
+                onPointerDown={() => s.commit()}
+                onChange={e => {
+                  const newLen = Math.max(0.5, +e.target.value || wallLen(wall));
+                  const b = wallFromAngle(wall.a, newLen, wallAngleDeg(wall));
+                  s.updateWall(wall.id, { b: [r8(b[0]), r8(b[1])] });
+                }} />
+              <b>{fmtFt(wallLen(wall))}</b>
+            </label>
+            <label>
+              <span>Angle</span>
+              <input type="number" min="0" max="360" step="5" value={Math.round(wallAngleDeg(wall))}
+                onPointerDown={() => s.commit()}
+                onChange={e => {
+                  const newAngle = (+e.target.value || 0) % 360;
+                  const b = wallFromAngle(wall.a, wallLen(wall), newAngle);
+                  s.updateWall(wall.id, { b: [r8(b[0]), r8(b[1])] });
+                }} />
+              <b>{Math.round(wallAngleDeg(wall))}°</b>
+            </label>
+          </div>
+
           <div className="swatch-label">Wall color</div>
           <div className="swatches">
             {PAINTS.map(p => (
@@ -111,6 +167,88 @@ export default function Inspector() {
                 style={{ background: m.base }} title={`${m.name} · ${fmtMoney(m.pricePerSqFt)}/sq ft`}
                 onClick={() => { s.commit(); s.paintRoom(room.id, m.id); s.setFloorMat(m.id); }} />
             ))}
+          </div>
+        </>
+      )}
+
+      {opening && openingWall && (
+        <>
+          <div className="panel-title">{opening.type === 'door' ? '🚪 Door' : '🪟 Window'} · {fmtFt(opening.width)} wide</div>
+          
+          {openingError && (
+            <div className="alert error">
+              <strong>Error:</strong> {openingError}
+            </div>
+          )}
+          {openingWarnings.length > 0 && (
+            <div className="alert warning">
+              <strong>Warnings:</strong>
+              <ul>
+                {openingWarnings.map((w, i) => <li key={i}>{w}</li>)}
+              </ul>
+            </div>
+          )}
+
+          <div className="swatch-label">Dimensions</div>
+          <div className="sizectl">
+            <label>
+              <span>Width</span>
+              <input type="number" min="1" max={wallLen(openingWall)} step="0.25" value={r8(opening.width)}
+                onPointerDown={() => s.commit()}
+                onChange={e => s.updateOpening(openingWall.id, opening.id, { width: Math.max(1, +e.target.value || opening.width) })} />
+              <b>{fmtFt(opening.width)}</b>
+            </label>
+            <label>
+              <span>Height</span>
+              <input type="number" min="1" max="8" step="0.25" value={r8(opening.height)}
+                onPointerDown={() => s.commit()}
+                onChange={e => s.updateOpening(openingWall.id, opening.id, { height: Math.max(1, +e.target.value || opening.height) })} />
+              <b>{fmtFt(opening.height)}</b>
+            </label>
+          </div>
+
+          <div className="swatch-label">Position</div>
+          <div className="sizectl">
+            <label>
+              <span>Offset</span>
+              <input type="number" min="0" max={wallLen(openingWall)} step="0.25" value={r8(opening.offset)}
+                onPointerDown={() => s.commit()}
+                onChange={e => s.updateOpening(openingWall.id, opening.id, { offset: Math.max(0, +e.target.value || opening.offset) })} />
+              <b>{fmtFt(opening.offset)}</b>
+            </label>
+          </div>
+
+          {opening.type === 'door' && (
+            <>
+              <div className="swatch-label">Swing Direction</div>
+              <div className="row">
+                {['left', 'right'].map(dir => (
+                  <button key={dir} className={`btn ${(opening.swing || 'right') === dir ? 'on' : ''}`}
+                    onClick={() => { s.commit(); s.updateOpening(openingWall.id, opening.id, { swing: dir }); }}>
+                    {dir === 'left' ? '↙ Left' : 'Right ↘'}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+
+          {opening.type === 'window' && (
+            <>
+              <div className="swatch-label">Sill Height</div>
+              <div className="sizectl">
+                <label>
+                  <span>From floor</span>
+                  <input type="number" min="0.5" max="6" step="0.25" value={r8(opening.sill ?? 3)}
+                    onPointerDown={() => s.commit()}
+                    onChange={e => s.updateOpening(openingWall.id, opening.id, { sill: Math.max(0.5, +e.target.value || 3) })} />
+                  <b>{fmtFt(opening.sill ?? 3)}</b>
+                </label>
+              </div>
+            </>
+          )}
+
+          <div className="row">
+            <button className="btn danger" onClick={() => { s.commit(); s.deleteOpening(openingWall.id, opening.id); s.select(null); }}>Delete opening</button>
           </div>
         </>
       )}
