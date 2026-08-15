@@ -45,7 +45,8 @@ export function placementValid(w, d, pos, rotDeg, walls, furniture, ignoreId) {
 export function multiPlacementValid(items, walls, furniture, ignoreIds = []) {
   // First check each item against walls
   for (const item of items) {
-    const corners = obbCorners(item.pos[0], item.pos[1], item.w, item.d, item.rotDeg * Math.PI / 180);
+    const { w, d } = dimsOf(item);
+    const corners = obbCorners(item.pos[0], item.pos[1], w, d, item.rotDeg * Math.PI / 180);
     for (const wall of walls)
       for (const b of wallBoxes(wall, { forCollision: true }))
         if (obbOverlap(corners, obbCorners(b.cx, b.cz, b.sx, b.sz, b.rotY))) return false;
@@ -54,7 +55,8 @@ export function multiPlacementValid(items, walls, furniture, ignoreIds = []) {
   // Check each item against furniture (including other items in the group)
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    const corners = obbCorners(item.pos[0], item.pos[1], item.w, item.d, item.rotDeg * Math.PI / 180);
+    const { w, d } = dimsOf(item);
+    const corners = obbCorners(item.pos[0], item.pos[1], w, d, item.rotDeg * Math.PI / 180);
     
     // Check against external furniture (not in the group)
     for (const f of furniture) {

@@ -5,7 +5,7 @@ import { dimsOf } from '../kernel/collision.js';
 import { fmtFt, fmtMoney, wallLen, wallAngleDeg, wallFromAngle, r8, validateOpeningDimensions, validateOpeningPlacement } from '../kernel/geometry.js';
 
 const HINTS = {
-  select: 'Tap anything to edit it. Drag furniture to move it around — it turns green when it fits. Drag empty space to pan the plan.',
+  select: 'Tap anything to edit it. Drag furniture to move it around — it turns green when it fits. Drag empty space to pan. Hold Shift while dragging to select several items.',
   wall: 'Click and drag to draw a wall. Walls join up automatically — click the little circle to finish.',
   door: 'Tap any wall to add a door, then drag it along the wall to position it.',
   window: 'Tap any wall to add a window, then drag it where you like.',
@@ -18,7 +18,10 @@ const HINTS = {
 export default function Inspector() {
   const s = useDesign();
   const sel = s.selected;
-  const f = sel?.kind === 'furniture' ? s.furniture.find(x => x.id === sel.id) : null;
+  
+  // Support both old 'selected' field and new 'selectedIds' array
+  const f = sel?.kind === 'furniture' ? s.furniture.find(x => x.id === sel.id) : 
+            s.selectedIds.length === 1 ? s.furniture.find(x => x.id === s.selectedIds[0]) : null;
   const wall = sel?.kind === 'wall' ? s.walls.find(x => x.id === sel.id) : null;
   const room = sel?.kind === 'room' ? s.rooms.find(x => x.id === sel.id) : null;
   const opening = sel?.kind === 'opening' ? s.walls.find(w => w.id === sel.wallId)?.openings.find(o => o.id === sel.id) : null;
@@ -36,8 +39,6 @@ export default function Inspector() {
 
   return (
     <div className="inspector">
-      <button className="card-close" onClick={() => s.hideTips()} title="Hide this box (H)" aria-label="Hide this box">✕</button>
-
       {multiSelected && (
         <>
           <div className="panel-title">{selectedFurniture.length} items selected</div>

@@ -35,7 +35,6 @@ const shade = (hex, sh = 0) => {
 };
 
 const GRID = 60;
-const view = { scale: 0, tx: 0, ty: 0 };              // module singleton: survives view toggles
 
 // ---- warm paper theme ----
 const PAPER = '#FBF9F5';
@@ -62,6 +61,11 @@ export default function BlueprintCanvas() {
     selectRect: null, dragStartPt: null,
   }).current;
 
+  // Per-instance camera state for this 2D plan. Being a component-local ref (not a
+  // module singleton) it resets cleanly each time the 2D canvas mounts again after a
+  // 3D/walk view toggle, so no stale scale/pan persists across view switches.
+  const viewRef = useRef({ scale: 0, tx: 0, ty: 0 });
+
   // hold Space to pan from any tool
   useEffect(() => {
     const dn = e => { if (e.code === 'Space' && !/input|textarea/i.test(e.target.tagName)) { e.preventDefault(); R.space = true; } };
@@ -77,10 +81,10 @@ export default function BlueprintCanvas() {
       e.preventDefault();
       const r = cv.getBoundingClientRect();
       const mx = e.clientX - r.left, my = e.clientY - r.top;
-      const s2 = clamp(view.scale * Math.exp(-e.deltaY * 0.0012), 4, 90);
-      view.tx = mx - (mx - view.tx) * (s2 / view.scale);
-      view.ty = my - (my - view.ty) * (s2 / view.scale);
-      view.scale = s2;
+      const s2 = clamp(viewRef.current.scale * Math.exp(-e.deltaY * 0.0012), 4, 90);
+      viewRef.current.tx = mx - (mx - viewRef.current.tx) * (s2 / viewRef.current.scale);
+      viewRef.current.ty = my - (my - viewRef.current.ty) * (s2 / viewRef.current.scale);
+      viewRef.current.scale = s2;
     };
     cv.addEventListener('wheel', onWheel, { passive: false });
     viewerApi.snapshot = () => cv.toDataURL('image/png');
@@ -94,15 +98,15 @@ export default function BlueprintCanvas() {
       const dpr = Math.min(devicePixelRatio, 2);
       cv.width = cv.clientWidth * dpr; cv.height = cv.clientHeight * dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (!view.scale) {
-        view.scale = Math.min(cv.clientWidth, cv.clientHeight) / (GRID + 8);
-        view.tx = (cv.clientWidth - GRID * view.scale) / 2;
-        view.ty = (cv.clientHeight - GRID * view.scale) / 2;
+      if (!viewRef.current.scale) {
+        viewRef.current.scale = Math.min(cv.clientWidth, cv.clientHeight) / (GRID + 8);
+        viewRef.current.tx = (cv.clientWidth - GRID * viewRef.current.scale) / 2;
+        viewRef.current.ty = (cv.clientHeight - GRID * viewRef.current.scale) / 2;
       }
     });
     ro.observe(cv);
     let raf;
-    const loop = () => { raf = requestAnimationFrame(loop); draw(ctx, cv, R); };
+    const loop = () => { raf = requestAnimationFrame(loop); draw(ctx, cv, R, viewRef); };
     loop();
     return () => { ro.disconnect(); cancelAnimationFrame(raf); };
   }, [R]);
@@ -110,7 +114,7 @@ export default function BlueprintCanvas() {
   // ---- pointer helpers -----------------------------------------------------
   const toWorld = e => {
     const r = cvRef.current.getBoundingClientRect();
-    return [(e.clientX - r.left - view.tx) / view.scale, (e.clientY - r.top - view.ty) / view.scale];
+    return [(e.clientX - r.left - viewRef.current.tx) / viewRef.current.scale, (e.clientY - r.top - viewRef.current.ty) / viewRef.current.scale];
   };
   const snapPt = p => [snapGrid(p[0]), snapGrid(p[1])];
   const hitFurniture = (pt, s) => {
@@ -118,7 +122,9 @@ export default function BlueprintCanvas() {
     for (let i = order.length - 1; i >= 0; i--) {
       const f = order[i];
       const dd = dimsOf(f);
-      const cn = obbCorners(f.pos[0], f.pos[1], dd.w, dd.d, f.rotDeg * Math.PI / 180);
+      // Canvas uses a clockwise screen rotation (negative canvas angle), which
+      // is the same orientation represented by obbCorners in world x/z space.
+      const cn = obbCorners(f.pos[0], f.pos[1], dd.w, dd.d, -f.rotDeg * Math.PI / 180);
       if (pointInPoly(pt, cn)) return f;
     }
     return null;
@@ -162,12 +168,12 @@ export default function BlueprintCanvas() {
     R.pointers.set(e.pointerId, [e.clientX, e.clientY]);
     if (R.pointers.size === 2) {
       const [p1, p2] = [...R.pointers.values()];
-      R.pinch = { d: Math.hypot(p1[0] - p2[0], p1[1] - p2[1]), mid: [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], scale: view.scale, tx: view.tx, ty: view.ty };
+      R.pinch = { d: Math.hypot(p1[0] - p2[0], p1[1] - p2[1]), mid: [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], scale: viewRef.current.scale, tx: viewRef.current.tx, ty: viewRef.current.ty };
       R.draft = R.drag = R.slide = null;
       return;
     }
-    if (e.button === 1) { R.pan = { x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty }; return; }
-    if (R.space) { R.pan = { x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty }; return; }
+    if (e.button === 1) { R.pan = { x: e.clientX, y: e.clientY, tx: viewRef.current.tx, ty: viewRef.current.ty }; return; }
+    if (R.space) { R.pan = { x: e.clientX, y: e.clientY, tx: viewRef.current.tx, ty: viewRef.current.ty }; return; }
 
     const s = useDesign.getState();
     const pt = toWorld(e);
@@ -199,13 +205,11 @@ export default function BlueprintCanvas() {
       const opening = hitOpening(pt, s);
       if (opening) {
         s.select({ kind: 'opening', wallId: opening.w.id, id: opening.op.id });
-        s.clearSelection();
         return;
       }
       const ep = hitWallEndpoint(pt, s, 0.8);
       if (ep) {
         s.select({ kind: 'wall', id: ep.w.id });
-        s.clearSelection();
         s.commit();
         R.endpointDrag = { wallId: ep.w.id, isEnd: ep.isEnd, start: ep.isEnd ? [...ep.w.b] : [...ep.w.a] };
         return;
@@ -213,20 +217,24 @@ export default function BlueprintCanvas() {
       const w = hitWall(pt, s);
       if (w) {
         s.select({ kind: 'wall', id: w.id });
-        s.clearSelection();
         return;
       }
       const room = s.rooms.find(r => pointInPoly(pt, r.poly));
       if (room) {
         s.select({ kind: 'room', id: room.id });
-        s.clearSelection();
         return;
       }
-      // empty space: start selection rect or drag to pan
+      // Empty-space dragging pans the camera. Hold Shift to draw a selection
+      // rectangle instead, so the plan remains easy to navigate with the
+      // primary mouse button.
       R.dragStartPt = [e.clientX, e.clientY];
       R.downPt = [e.clientX, e.clientY];
       R.selectRect = null;
-      R.maybePan = true;
+      R.maybePan = {
+        mode: e.shiftKey ? 'select' : 'pan',
+        x: e.clientX, y: e.clientY,
+        tx: viewRef.current.tx, ty: viewRef.current.ty,
+      };
       return;
     }
 
@@ -305,17 +313,15 @@ export default function BlueprintCanvas() {
       const scale = clamp(R.pinch.scale * d / R.pinch.d, 4, 90);
       const wx = (R.pinch.mid[0] - r.left - R.pinch.tx) / R.pinch.scale;
       const wy = (R.pinch.mid[1] - r.top - R.pinch.ty) / R.pinch.scale;
-      view.scale = scale; view.tx = mid[0] - wx * scale; view.ty = mid[1] - wy * scale;
+      viewRef.current.scale = scale; viewRef.current.tx = mid[0] - wx * scale; viewRef.current.ty = mid[1] - wy * scale;
       return;
     }
     if (R.maybePan) {
       if (Math.hypot(e.clientX - R.downPt[0], e.clientY - R.downPt[1]) > 4) {
-        R.maybePan = false;
-        // Check if we should start a selection rectangle or pan
-        const s = useDesign.getState();
-        if (s.selectedIds.length === 0) {
-          R.pan = { x: R.downPt[0], y: R.downPt[1], tx: view.tx, ty: view.ty };
-          cvRef.current.style.cursor = 'grabbing';
+        const gesture = R.maybePan;
+        R.maybePan = null;
+        if (gesture.mode === 'pan') {
+          R.pan = gesture;
         } else {
           // Start selection rectangle
           R.selectRect = { start: R.dragStartPt, current: [e.clientX, e.clientY] };
@@ -327,8 +333,8 @@ export default function BlueprintCanvas() {
       return;
     }
     if (R.pan) {
-      view.tx = R.pan.tx + e.clientX - R.pan.x;
-      view.ty = R.pan.ty + e.clientY - R.pan.y;
+      viewRef.current.tx = R.pan.tx + e.clientX - R.pan.x;
+      viewRef.current.ty = R.pan.ty + e.clientY - R.pan.y;
       return;
     }
 
@@ -399,8 +405,24 @@ export default function BlueprintCanvas() {
     
     const s = useDesign.getState();
     
-    // Handle selection rectangle
-    if (R.selectRect && R.selectRect.current) {
+    // Handle selection rectangle: convert the on-screen drag box to world
+    // coordinates and multi-select every furniture whose center falls inside it.
+    if (R.selectRect && R.selectRect.start && R.selectRect.current) {
+      const x1 = Math.min(R.selectRect.start[0], R.selectRect.current[0]);
+      const y1 = Math.min(R.selectRect.start[1], R.selectRect.current[1]);
+      const x2 = Math.max(R.selectRect.start[0], R.selectRect.current[0]);
+      const y2 = Math.max(R.selectRect.start[1], R.selectRect.current[1]);
+      const a = toWorld({ clientX: x1, clientY: y1 });
+      const b = toWorld({ clientX: x2, clientY: y2 });
+      const minX = Math.min(a[0], b[0]), maxX = Math.max(a[0], b[0]);
+      const minZ = Math.min(a[1], b[1]), maxZ = Math.max(a[1], b[1]);
+      const ids = s.furniture
+        .filter(f => f.pos[0] >= minX && f.pos[0] <= maxX && f.pos[1] >= minZ && f.pos[1] <= maxZ)
+        .map(f => f.id);
+      if (ids.length) {
+        s.commit();
+        s.selectMultiple(ids);
+      }
       R.selectRect = null;
       return;
     }
@@ -429,7 +451,7 @@ export default function BlueprintCanvas() {
       return;
     }
     R.slide = null;
-    if (R.maybePan) { R.maybePan = false; s.clearSelection(); }
+    if (R.maybePan) { R.maybePan = null; s.clearSelection(); }
   };
 
   return (
@@ -448,12 +470,12 @@ export default function BlueprintCanvas() {
 // =============================================================================
 // Drawing
 // =============================================================================
-function draw(ctx, cv, R) {
+function draw(ctx, cv, R, viewRef) {
   const s = useDesign.getState();
   const w = cv.clientWidth, h = cv.clientHeight;
   if (!w || !h) return;
-  const S = view.scale;
-  const X = wx => wx * S + view.tx, Y = wz => wz * S + view.ty;
+  const S = viewRef.current.scale;
+  const X = wx => wx * S + viewRef.current.tx, Y = wz => wz * S + viewRef.current.ty;
 
   ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, w, h);
@@ -533,23 +555,31 @@ function draw(ctx, cv, R) {
       const px = -dz, pz = dx;
       const hx = wall.a[0] + dx * op.offset, hz = wall.a[1] + dz * op.offset;
       if (op.type === 'door') {
-        const ex = hx + px * op.width, ez = hz + pz * op.width;
+        // A right-hand door hinges at the opening's start; a left-hand door
+        // hinges at its end. Draw both the leaf and the swing arc from that
+        // hinge so changing the inspector control has an obvious visual effect.
+        const swing = op.swing === 'left' ? 'left' : 'right';
+        const hingeAlong = swing === 'right' ? 0 : op.width;
+        const hingeX = hx + dx * hingeAlong;
+        const hingeZ = hz + dz * hingeAlong;
+        const leafSide = swing === 'right' ? 1 : -1;
+        const ex = hingeX + px * op.width * leafSide;
+        const ez = hingeZ + pz * op.width * leafSide;
         ctx.strokeStyle = sel ? ACCENT_DEEP : ACCENT;
         ctx.lineWidth = sel ? 2.5 : 1.5;
-        ctx.beginPath(); ctx.moveTo(X(hx), Y(hz)); ctx.lineTo(X(ex), Y(ez)); ctx.stroke();
-        // Draw door swing arc (indicates swing direction)
-        const swing = op.swing || 'right';
-        const sweepStart = swing === 'right' ? Math.atan2(pz, px) : Math.atan2(dz, dx);
-        const sweepEnd = swing === 'right' ? Math.atan2(dz, dx) : Math.atan2(pz, px);
+        ctx.beginPath(); ctx.moveTo(X(hingeX), Y(hingeZ)); ctx.lineTo(X(ex), Y(ez)); ctx.stroke();
+
+        const leafAngle = Math.atan2(pz * leafSide, px * leafSide);
+        const wallAngle = Math.atan2(dz * (swing === 'right' ? 1 : -1), dx * (swing === 'right' ? 1 : -1));
         ctx.setLineDash([3, 3]);
         ctx.strokeStyle = sel ? ACCENT_DEEP : ACCENT;
         ctx.lineWidth = sel ? 2 : 1.5;
         ctx.beginPath();
-        ctx.arc(X(hx), Y(hz), op.width * S, sweepStart, sweepEnd, swing === 'left');
+        ctx.arc(X(hingeX), Y(hingeZ), op.width * S, leafAngle, wallAngle, swing === 'left');
         ctx.stroke(); ctx.setLineDash([]);
         if (sel) {
           ctx.fillStyle = ACCENT_DEEP; ctx.font = '500 9px "DM Mono", monospace'; ctx.textAlign = 'center';
-          ctx.fillText(`${op.width.toFixed(1)}′ door`, X(hx + dx * op.width / 2), Y(hz + dz * op.width / 2) - 8);
+          ctx.fillText(`${op.width.toFixed(1)}′ door · ${swing}`, X(hx + dx * op.width / 2), Y(hz + dz * op.width / 2) - 8);
         }
       } else {
         ctx.strokeStyle = sel ? '#4A7BA7' : WINDOW;
@@ -646,10 +676,16 @@ function draw(ctx, cv, R) {
     const y1 = Math.min(R.selectRect.start[1], R.selectRect.current[1]);
     const x2 = Math.max(R.selectRect.start[0], R.selectRect.current[0]);
     const y2 = Math.max(R.selectRect.start[1], R.selectRect.current[1]);
+    // Pointer coordinates are viewport coordinates; the canvas drawing API is
+    // local to the canvas. Convert here so the box follows the cursor when the
+    // stage is offset from the page origin.
+    const rect = cv.getBoundingClientRect();
+    const lx = x1 - rect.left, ly = y1 - rect.top;
+    const lw = x2 - x1, lh = y2 - y1;
     ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5; ctx.setLineDash([5, 3]);
-    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    ctx.strokeRect(lx, ly, lw, lh);
     ctx.setLineDash([]);
     ctx.fillStyle = ACCENT + '11';
-    ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+    ctx.fillRect(lx, ly, lw, lh);
   }
 }

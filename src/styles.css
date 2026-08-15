@@ -71,6 +71,7 @@ button { font-family: inherit; color: inherit; background: none; border: none; c
 .btn:disabled { opacity: .38; cursor: default; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn.primary:hover:not(:disabled) { background: var(--accent-deep); border-color: var(--accent-deep); color: #fff; }
+.btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-deep); }
 .btn.danger:hover:not(:disabled) { color: var(--bad); border-color: var(--bad); box-shadow: none; }
 .btn.icon { padding: 8px 10px; font-size: 14px; }
 
@@ -133,12 +134,14 @@ button { font-family: inherit; color: inherit; background: none; border: none; c
   background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--r-lg); box-shadow: var(--shadow);
   animation: rise .28s cubic-bezier(.2,.8,.2,1);
+  visibility: hidden; opacity: 0; pointer-events: none;
 }
+.catalog.open { visibility: visible; opacity: 1; pointer-events: auto; }
 @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
 .cat-head { display: flex; align-items: flex-start; justify-content: space-between; padding: 16px 16px 4px; }
 .panel-title { font-family: var(--display); font-size: 17px; font-weight: 600; }
 .panel-sub { font-size: 11.5px; color: var(--ink-dim); margin-top: 2px; }
-.closebtn { display: none; font-size: 13px; color: var(--ink-dim); padding: 4px 8px; border-radius: 8px; }
+.closebtn { font-size: 13px; color: var(--ink-dim); padding: 4px 8px; border-radius: 8px; }
 .closebtn:hover { background: var(--bg-2); color: var(--ink); }
 .cat-tabs { display: flex; flex-wrap: wrap; gap: 5px; padding: 10px 14px; }
 .cat-tabs button {

@@ -147,7 +147,8 @@ export const useDesign = create((set, get) => ({
 
   // Multi-select operations
   selectSingle(id) {
-    set({ selected: null, selectedIds: [id] });
+    // For single furniture selection, use the old 'selected' field for backward compatibility
+    set({ selected: { kind: 'furniture', id }, selectedIds: [] });
   },
   selectMultiple(ids) {
     set({ selected: null, selectedIds: ids });
