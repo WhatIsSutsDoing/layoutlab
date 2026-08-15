@@ -7,6 +7,7 @@ import { circleHitsWalls } from '../kernel/collision.js';
 import { clamp } from '../kernel/geometry.js';
 import { itemById } from '../data/catalog.js';
 import { floorById, paintById } from '../data/materials.js';
+import { LIGHTING_PRESETS } from '../data/materials.js';
 import { floorTexture } from './textures.js';
 
 const drawOrder = furniture => [...furniture].sort((a, b) => {
@@ -222,6 +223,24 @@ export default function ThreeViewer() {
       sun.position.set(30 + Math.cos(elev) * Math.cos(az) * 90, Math.sin(elev) * 90, 30 + Math.cos(elev) * Math.sin(az) * 90);
       sun.intensity = 0.5 + 2.1 * Math.sin(elev);
       sun.color.set(elev > 0.5 ? '#FFF3E0' : '#FFC98F');
+
+      // Apply lighting preset ON TOP of time-of-day
+      if (s.lightingPreset) {
+        const preset = LIGHTING_PRESETS[s.lightingPreset];
+        if (preset) {
+          // Adjust ambient intensity by modifying existing lights
+          scene.traverse(o => {
+            if (o.isMesh && o.material && o.material.emissiveIntensity !== undefined) {
+              o.material.emissiveIntensity = (o.material.emissiveIntensity || 0) * (preset.ambientIntensity / 0.75);
+            }
+          });
+          // Adjust fill light intensity
+          fill.intensity = preset.fillIntensity;
+          // Adjust sun intensity and color
+          sun.intensity = preset.sunIntensity;
+          sun.color.set(preset.sunColor);
+        }
+      }
 
       if (s.viewMode !== prevMode) {
         prevMode = s.viewMode;

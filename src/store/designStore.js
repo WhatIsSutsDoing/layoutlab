@@ -18,6 +18,7 @@ export const useDesign = create((set, get) => ({
   tool: 'select', placingId: null, placingRot: 0, selected: null,
   floorMat: 'oak', wallMat: 'swiss',
   viewMode: '2d', timeOfDay: 14, budgetCap: 8000,
+  lightingPreset: null,
   tipsHidden: false,
   past: [], future: [],
 
@@ -96,6 +97,7 @@ export const useDesign = create((set, get) => ({
   setView(m) { set({ viewMode: m }); },
   setTime(t) { set({ timeOfDay: t }); },
   setCap(c) { set({ budgetCap: c }); },
+  setLightingPreset(preset) { set({ lightingPreset: preset }); },
   clearAll() {
     get().commit();
     set({ walls: [], furniture: [], rooms: [], roomMaterials: {}, wallMaterials: {}, selected: null, placingId: null, tool: 'select' });

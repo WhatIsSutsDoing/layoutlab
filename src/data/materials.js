@@ -28,3 +28,36 @@ export const FABRICS = [
   { hex: '#4a4d50', name: 'Charcoal' },
   { hex: '#e6ddcb', name: 'Oat Cream' },
 ];
+
+export const LIGHTING_PRESETS = {
+  daylight: {
+    ambientIntensity: 0.75,
+    fillIntensity: 0.45,
+    sunIntensity: 2.2,
+    sunColor: '#fff3e0',
+  },
+  evening: {
+    ambientIntensity: 0.55,
+    fillIntensity: 0.35,
+    sunIntensity: 1.5,
+    sunColor: '#ffc98f',
+  },
+  night: {
+    ambientIntensity: 0.3,
+    fillIntensity: 0.2,
+    sunIntensity: 0.8,
+    sunColor: '#e0e0e0',
+  },
+  overcast: {
+    ambientIntensity: 0.9,
+    fillIntensity: 0.6,
+    sunIntensity: 1.2,
+    sunColor: '#d0d0d0',
+  },
+  drama: {
+    ambientIntensity: 0.4,
+    fillIntensity: 0.2,
+    sunIntensity: 3.0,
+    sunColor: '#ff8c42',
+  },
+};
