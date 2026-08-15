@@ -5,7 +5,12 @@ import { floorById, paintById } from '../data/materials.js';
 
 let _u = 0;
 export const uid = p => `${p}${(++_u).toString(36)}${Date.now().toString(36).slice(-4)}`;
-export const viewerApi = { snapshot: null };   // set by the active renderer for PNG export
+
+// Snapshot API for PNG export — set by the active renderer
+export const viewerApi = {
+  setSnapshot(fn) { this.snapshot = fn; },
+  snapshot: null,
+};
 
 const serialize = s => JSON.stringify({
   walls: s.walls, furniture: s.furniture,

@@ -22,9 +22,13 @@ export function wallBoxes(wall, { forCollision = false } = {}) {
     if (o1 <= o0) continue;
     add(cursor, o0, 0, h);                                   // stub before opening
     if (!forCollision) {
-      const topOf = op.type === 'window' ? (op.sill ?? 3) + (op.height ?? 3.5) : (op.height ?? 6.7);
-      add(o0, o1, topOf, h);                                 // header
-      if (op.type === 'window') add(o0, o1, 0, op.sill ?? 3); // sill
+      if (op.type === 'window') {
+        const sill = op.sill ?? 3;
+        add(o0, o1, sill + (op.height ?? 3.5), h);           // header
+        add(o0, o1, 0, sill);                                // sill
+      } else {
+        add(o0, o1, op.height ?? 6.7, h);                   // door header
+      }
     }
     cursor = o1;
   }
